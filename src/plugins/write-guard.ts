@@ -73,6 +73,10 @@ function isFeedbackList(method: string, path: string): boolean {
   return method === "GET" && (path === "/feedbacks" || path === "/feedbacks/")
 }
 
+function isAdminPath(path: string): boolean {
+  return path === "/admin" || path.startsWith("/admin/")
+}
+
 function isFeedbackReceipt(method: string, path: string): boolean {
   return method === "POST" && (path === "/feedbacks/receipts" || path === "/feedbacks/receipts/")
 }
@@ -88,6 +92,7 @@ function isOpenApi(path: string): boolean {
 /**
  * 수정·삭제는 `API_WRITE_TOKEN` 이 있을 때만 `x-write-token` 을 요구한다.
  * API 문서도 같은 헤더가 있을 때만 연다.
+ * 관리자 조회와 피드백 목록은 토큰이 없으면 항상 막는다.
  * 의견 작성과 경매는 공개로 두고, 횟수를 넘기면 같은 보안 로그를 남긴다.
  */
 export const writeGuard = new Elysia({ name: "write-guard" }).onBeforeHandle(
@@ -97,7 +102,7 @@ export const writeGuard = new Elysia({ name: "write-guard" }).onBeforeHandle(
     const path = new URL(request.url).pathname
     const expected = process.env.API_WRITE_TOKEN?.trim()
 
-    if (isFeedbackList(method, path)) {
+    if (isFeedbackList(method, path) || isAdminPath(path)) {
       if (!expected) return reject(set, request, path, "missing_token", 401)
       const presented = request.headers.get(HEADER)?.trim() ?? ""
       if (!presented) return reject(set, request, path, "missing_token", 401)

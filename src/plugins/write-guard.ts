@@ -46,18 +46,21 @@ function reject(
   status: 401 | 429,
 ) {
   const ip = clientIp(request) ?? "unknown"
+  const userAgent = request.headers.get("user-agent")?.trim().slice(0, 180) || undefined
   logWarn("security_rejected", {
     type: "security",
     reason,
     method: request.method,
     path,
     clientIp: ip,
+    ...(userAgent ? { userAgent } : {}),
   })
   reportSecurityRejection({
     reason,
     method: request.method,
     path,
     clientIp: ip,
+    ...(userAgent ? { userAgent } : {}),
   })
   set.status = status
   return {

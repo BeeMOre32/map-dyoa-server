@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/bun"
-import { getRequestId } from "./request-context"
+import { errorChainSummary, rootErrorCode, rootErrorMessage } from "./error-cause"
+import { getRequestId, getRequestLogFields } from "./request-context"
 
 export type LogFieldValue =
   | string
@@ -154,17 +155,24 @@ export function logWarn(msg: string, fields: LogFields = {}): void {
 export function logException(scope: string, err: unknown, fields: LogFields = {}): void {
   const e = err instanceof Error ? err : new Error(String(err))
   const stack = (e.stack ?? "").slice(0, MAX_STACK)
+  const causeCode = rootErrorCode(err)
+  const causeMessage = rootErrorMessage(err)
+  const causeChain = errorChainSummary(err)
   const merged = withRequestId({
+    ...getRequestLogFields(),
     ...fields,
     errName: e.name,
     errMessage: e.message,
     errStack: stack,
+    ...(causeCode ? { causeCode } : {}),
+    ...(causeMessage && causeMessage !== e.message ? { causeMessage } : {}),
+    ...(causeChain ? { causeChain } : {}),
   })
   if (useJsonLogs()) {
     writeLine("error", toJsonPayload("error", scope, merged))
   } else {
     console.error(
-      `[error] ${scope} ${formatFields(withRequestId(fields))} errName=${e.name} errMessage=${e.message}\n${stack}`,
+      `[error] ${scope} ${formatFields(merged)} errName=${e.name} errMessage=${e.message}\n${stack}`,
     )
   }
   sendSentryLog("error", scope, merged)

@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/elysia"
 import type { ErrorContext } from "elysia"
+import { isDbConnectionCode, rootErrorCode, rootErrorMessage } from "./error-cause"
 
 function parseSampleRate(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw === "") return fallback
@@ -34,6 +35,25 @@ export function initSentryFromEnv(): void {
     tracesSampleRate,
     sendDefaultPii,
     enableLogs: process.env.SENTRY_LOGS !== "0",
+    beforeSend(event, hint) {
+      const original = hint.originalException
+      const code = rootErrorCode(original)
+      const causeMessage = rootErrorMessage(original)
+      if (code) {
+        event.tags = { ...event.tags, error_code: code }
+      }
+      if (causeMessage) {
+        event.extra = { ...event.extra, causeMessage }
+      }
+      if (isDbConnectionCode(code)) {
+        event.fingerprint = ["db-connection", code ?? "unknown"]
+        const first = event.exception?.values?.[0]
+        if (first && causeMessage) {
+          first.value = `${causeMessage} (${first.value ?? "query failed"})`.slice(0, 500)
+        }
+      }
+      return event
+    },
   })
 }
 

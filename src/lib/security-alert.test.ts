@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import {
+  noteMissingPath,
   reportSecurityRejection,
   resetSecurityAlertsForTests,
   type SecurityRejection,
@@ -44,5 +45,19 @@ describe("보안 경고", () => {
       )
     }
     expect(sent).toHaveLength(30)
+  })
+
+  test("설정 파일 경로는 바로 탐색으로 본다", () => {
+    expect(noteMissingPath("203.0.113.10", "/.env")).toBe("probe")
+  })
+
+  test("같은 주소가 여러 없는 경로를 두드리면 한 번 알린다", () => {
+    const now = 3_000_000
+    let alert: string | null = null
+    for (let i = 0; i < 12; i++) {
+      alert = noteMissingPath("203.0.113.20", `/missing-${i}`, now + i)
+    }
+    expect(alert).toBe("scan")
+    expect(noteMissingPath("203.0.113.20", "/missing-more", now + 20)).toBe(null)
   })
 })

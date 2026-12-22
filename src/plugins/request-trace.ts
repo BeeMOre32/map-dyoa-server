@@ -1,7 +1,8 @@
 import { Elysia, ValidationError } from "elysia"
-import { truncateJson } from "../lib/http-request-log"
+import { clientIp, truncateJson } from "../lib/http-request-log"
 import { pgErrorFields } from "../lib/pg-error"
 import { setRequestContext } from "../lib/request-context"
+import { noteMissingPath, reportSecurityRejection } from "../lib/security-alert"
 import { logException, logWarn } from "../lib/server-log"
 
 const REQUEST_ID_HEADER = "x-request-id"
@@ -18,12 +19,11 @@ export function readOrCreateRequestId(request: Request): string {
  * 요청 단위 추적: x-request-id 보장, 오류 응답에 requestId·path 포함
  */
 export const requestTracePlugin = new Elysia({ name: "request-trace" })
-  .derive(({ request }) => ({
-    requestId: readOrCreateRequestId(request),
-    requestStartedAt: Date.now(),
-  }))
-  .onBeforeHandle(({ requestId }) => {
-    setRequestContext(requestId)
+  .derive(({ request }) => {
+    const requestId = readOrCreateRequestId(request)
+    const requestStartedAt = Date.now()
+    setRequestContext(requestId, request, requestStartedAt)
+    return { requestId, requestStartedAt }
   })
   .onAfterHandle(({ requestId, set }) => {
     set.headers[REQUEST_ID_HEADER] = requestId
@@ -49,10 +49,13 @@ export const requestTracePlugin = new Elysia({ name: "request-trace" })
     if (code === "VALIDATION" && error instanceof ValidationError) {
       const all = error.all
       logWarn("validation_failed", {
+        method: request.method,
         path,
         elysiaCode: String(code),
         issueCount: Array.isArray(all) ? all.length : 0,
         validationJson: truncateJson(all),
+        durationMs:
+          typeof requestStartedAt === "number" ? Date.now() - requestStartedAt : undefined,
       })
       set.status = error.status ?? 400
       return {
@@ -70,13 +73,36 @@ export const requestTracePlugin = new Elysia({ name: "request-trace" })
     if (errorStatus >= 500) {
       logException("unhandled_request_error", error, {
         elysiaCode: String(code),
+        method: request.method,
         path,
         handled: false,
+        durationMs:
+          typeof requestStartedAt === "number" ? Date.now() - requestStartedAt : undefined,
         ...pgErrorFields(error),
       })
     }
 
     if (code === "NOT_FOUND") {
+      const ip = clientIp(request) ?? "unknown"
+      const userAgent = request.headers.get("user-agent")?.trim().slice(0, 180) || undefined
+      const hit = noteMissingPath(ip, url.pathname)
+      if (hit) {
+        logWarn("security_rejected", {
+          type: "security",
+          reason: hit,
+          method: request.method,
+          path: url.pathname,
+          clientIp: ip,
+          ...(userAgent ? { userAgent } : {}),
+        })
+        reportSecurityRejection({
+          reason: hit,
+          method: request.method,
+          path: url.pathname,
+          clientIp: ip,
+          ...(userAgent ? { userAgent } : {}),
+        })
+      }
       set.status = 404
       return {
         ok: false as const,
@@ -90,6 +116,11 @@ export const requestTracePlugin = new Elysia({ name: "request-trace" })
     }
 
     if (code === "PARSE") {
+      logWarn("parse_failed", {
+        method: request.method,
+        path,
+        clientIp: clientIp(request) ?? "unknown",
+      })
       set.status = 400
       return {
         ok: false as const,

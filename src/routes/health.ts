@@ -2,7 +2,7 @@ import { Elysia } from "elysia"
 import { sql } from "drizzle-orm"
 import { db } from "../db"
 import { clips, schedules, streamers } from "../db/schema"
-import { logWarn } from "../lib/server-log"
+import { logException } from "../lib/server-log"
 
 async function probeTable(
   label: "schedules" | "streamers" | "clips",
@@ -13,7 +13,7 @@ async function probeTable(
     return { ok: true as const }
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
-    logWarn("health.feature_failed", { feature: label, error: message })
+    logException("health.feature_failed", e, { feature: label, handled: true })
     return { ok: false as const, error: message }
   }
 }

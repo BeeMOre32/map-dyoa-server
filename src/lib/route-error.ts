@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/elysia"
 import { ZodError } from "zod"
+import { rootErrorCode } from "./error-cause"
 import { getRequestId } from "./request-context"
 import { pgCode, pgErrorFields } from "./pg-error"
 import { logException, logWarn } from "./server-log"
@@ -69,8 +70,13 @@ export function mutationErrorResponse(
     ...pgErrorFields(e),
   })
   if (process.env.SENTRY_DSN?.trim()) {
+    const errorCode = rootErrorCode(e)
     Sentry.captureException(e instanceof Error ? e : new Error(String(e)), {
-      tags: { scope, handled: "mutation" },
+      tags: {
+        scope,
+        handled: "mutation",
+        ...(errorCode ? { error_code: errorCode } : {}),
+      },
     })
   }
 

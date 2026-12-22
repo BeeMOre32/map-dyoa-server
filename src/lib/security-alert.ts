@@ -1,12 +1,19 @@
 import * as Sentry from "@sentry/elysia"
+import { isProbePath } from "./probe-path"
 
-export type SecurityRejectReason = "missing_token" | "bad_token" | "rate_limited"
+export type SecurityRejectReason =
+  | "missing_token"
+  | "bad_token"
+  | "rate_limited"
+  | "probe"
+  | "scan"
 
 export type SecurityRejection = {
   reason: SecurityRejectReason
   method: string
   path: string
   clientIp: string
+  userAgent?: string
 }
 
 const WINDOW_MS = 10 * 60 * 1000
@@ -17,6 +24,8 @@ const TITLE: Record<SecurityRejectReason, string> = {
   missing_token: "토큰 없는 수정 시도",
   bad_token: "틀린 쓰기 토큰",
   rate_limited: "요청 횟수 초과",
+  probe: "민감 경로 탐색",
+  scan: "짧은 시간의 경로 탐색",
 }
 
 const recent = new Map<string, number>()
@@ -40,6 +49,7 @@ function sendToSentry(event: SecurityRejection): void {
       method: event.method,
       path: event.path,
       clientIp: event.clientIp,
+      ...(event.userAgent ? { userAgent: event.userAgent } : {}),
     },
     fingerprint: ["security_rejected", event.reason],
   })
@@ -71,8 +81,43 @@ export function reportSecurityRejection(
   return true
 }
 
+const SCAN_WINDOW_MS = 10 * 60 * 1000
+const SCAN_PATH_LIMIT = 12
+const SCAN_BUCKET_CAP = 2000
+
+const scans = new Map<string, { start: number; paths: Set<string> }>()
+
+/**
+ * 없는 경로 요청을 본다.
+ * 설정 파일 탐색은 바로 알리고, 같은 주소가 짧은 시간에 여러 경로를 두드리면 한 번 알린다.
+ */
+export function noteMissingPath(
+  clientIp: string,
+  path: string,
+  now = Date.now(),
+): "probe" | "scan" | null {
+  if (isProbePath(path)) return "probe"
+
+  const bucket = scans.get(clientIp)
+  if (!bucket || now - bucket.start >= SCAN_WINDOW_MS) {
+    scans.set(clientIp, { start: now, paths: new Set([path]) })
+    trimScans()
+    return null
+  }
+  bucket.paths.add(path)
+  if (bucket.paths.size === SCAN_PATH_LIMIT) return "scan"
+  return null
+}
+
+function trimScans(): void {
+  if (scans.size <= SCAN_BUCKET_CAP) return
+  const oldest = scans.keys().next().value
+  if (oldest) scans.delete(oldest)
+}
+
 export function resetSecurityAlertsForTests(): void {
   recent.clear()
   windowStart = 0
   windowCount = 0
+  scans.clear()
 }
